@@ -2,6 +2,32 @@ import { useState, useEffect, useRef } from "react";
 import { getToken, saveToken, fetchLogs, pushLog, pushLogsBulk, removeLog, fetchDraft, pushDraft, clearRemoteDraft, fetchCatalog, pushCatalogItem, pushCatalogBulk, removeCatalogItem, fetchProgram, pushProgram, fetchMembers, approveMember, removeMember, uploadVideo, deleteVideo, isBlobVideo, sessionInfo } from "./sync.js";
 
 const WARMUPS = {
+  // Current program: upper/lower split, no heavy weights
+  "Lower A": [
+    { name: "Hip circles", duration: "30 sec each" },
+    { name: "Bodyweight squat", duration: "2x10 slow" },
+    { name: "Leg swings (front/back + lateral)", duration: "10 each" },
+    { name: "Glute bridge", duration: "2x15" },
+  ],
+  "Upper A": [
+    { name: "Arm circles", duration: "30 sec each direction" },
+    { name: "Band pull-aparts", duration: "2x15" },
+    { name: "Scapular pull-ups", duration: "2x8" },
+    { name: "Push-up (slow, 50%)", duration: "1x8" },
+  ],
+  "Lower B": [
+    { name: "Hip circles", duration: "30 sec each" },
+    { name: "Bodyweight split squat", duration: "1x8 each" },
+    { name: "Ankle rocks (knee over toe)", duration: "10 each" },
+    { name: "Glute bridge", duration: "2x15" },
+  ],
+  "Upper B": [
+    { name: "Arm circles", duration: "30 sec each direction" },
+    { name: "Band face pulls", duration: "2x15" },
+    { name: "Dead hang", duration: "2x20 sec" },
+    { name: "Support hold on dip bars", duration: "2x15 sec" },
+  ],
+  // Previous Push/Pull/Legs/Core program — kept so old logs and drafts still render
   Push: [
     { name: "Arm circles", duration: "30 sec each direction" },
     { name: "Band pull-aparts (or towel)", duration: "2x15" },
@@ -28,7 +54,33 @@ const WARMUPS = {
   ],
 };
 
+// Weight column = added load (vest, backpack, plates). Leave it blank for pure bodyweight.
+// Progression: once every set hits the top of the rep range, make it harder (slower lowering, pause, more load, harder variation).
 const WORKOUTS = {
+  "Lower A": [
+    { name: "Bulgarian Split Squat", sets: 4, reps: "8-12 ea", note: "3-4 sec lowering. Add a pack or vest once 12s are easy" },
+    { name: "Nordic Curl", sets: 3, reps: "8-12", note: "Hyper Pro — fight the lowering, push off the floor to come back up", type: "bodyweight" },
+    { name: "Reverse Hyper", sets: 3, reps: "15-25", note: "Hyper Pro — controlled, no swing, squeeze glutes at top" },
+    { name: "Leg Extension", sets: 3, reps: "15-25", note: "Leg Developer — light load, 2-sec squeeze at top" },
+  ],
+  "Upper A": [
+    { name: "Push-up (slow lowering)", sets: 4, reps: "15-25", note: "3-4 sec down. Too easy? Deficit, pause at bottom, or vest" },
+    { name: "Pull-up", sets: 4, reps: "8-12", note: "Full hang to chin over bar. Add load once 12s are easy" },
+    { name: "Pike Push-up", sets: 3, reps: "8-12", note: "Hips high, head to floor. Elevate feet to progress" },
+    { name: "Band Row", sets: 3, reps: "15-25", note: "Squeeze shoulder blades, 1-sec hold", type: "bodyweight" },
+  ],
+  "Lower B": [
+    { name: "Single-Leg Squat", sets: 4, reps: "8-12 ea", note: "Box or pistol — sit back to a box until you own the bottom" },
+    { name: "Back Extension", sets: 3, reps: "15-25", note: "GHD — hold a plate or DB at chest once 25s are easy" },
+    { name: "Single-Leg Calf Raise", sets: 4, reps: "15-25 ea", note: "Off a step, full stretch at bottom, 1-sec pause at top" },
+  ],
+  "Upper B": [
+    { name: "Dips", sets: 4, reps: "8-12", note: "Lean forward for chest, upright for triceps. Add load once 12s are easy" },
+    { name: "Chin-up", sets: 4, reps: "8-12", note: "Palms facing you, slow lowering" },
+    { name: "Band Chest Press", sets: 3, reps: "15-25", note: "Band anchored behind you, squeeze at lockout", type: "bodyweight" },
+    { name: "Band Curl", sets: 3, reps: "15-25", note: "Stand on band, slow lowering", type: "bodyweight" },
+  ],
+  // Previous Push/Pull/Legs/Core program — not offered for new sessions; kept so old logs and drafts still render
   Push: [
     { name: "DB Bench Press", sets: 4, reps: "8-10", note: "Heavy, controlled descent" },
     { name: "DB Fly", sets: 3, reps: "12", note: "Slight elbow bend, stretch at bottom — no shoulder strain" },
@@ -61,13 +113,13 @@ const WORKOUTS = {
 };
 
 const WEEK_TEMPLATE = [
-  { day: "Mon", session: "Push", type: "lift" },
-  { day: "Tue", session: "Trail / Rest", type: "cardio" },
-  { day: "Wed", session: "Pull", type: "lift" },
-  { day: "Thu", session: "Easy / Rest", type: "rest" },
-  { day: "Fri", session: "Legs", type: "lift" },
+  { day: "Mon", session: "Lower A", type: "lift" },
+  { day: "Tue", session: "Upper A", type: "lift" },
+  { day: "Wed", session: "Trail / Rest", type: "cardio" },
+  { day: "Thu", session: "Lower B", type: "lift" },
+  { day: "Fri", session: "Upper B", type: "lift" },
   { day: "Sat", session: "Snowboard / Trail", type: "cardio" },
-  { day: "Sun", session: "Core", type: "lift" },
+  { day: "Sun", session: "Rest", type: "rest" },
 ];
 
 const STORAGE_KEY = "tony-workout-tracker-v2";
@@ -75,8 +127,9 @@ const DRAFT_KEY = "tony-workout-draft";
 const CATALOG_KEY = "tony-workout-catalog";
 const PROGRAM_KEY = "tony-workout-program";
 const ACCOUNT_KEY = "tony-workout-account"; // which account the local data belongs to
-const SESSION_TYPES = ["Push", "Pull", "Legs", "Core"];
-const TYPE_COLORS = { Push: "#c8f060", Pull: "#60c8f0", Legs: "#f0a040", Core: "#d060f0" };
+// Day types offered for new sessions, in rotation order. Old Push/Pull/Legs/Core logs keep rendering via WORKOUTS.
+const SESSION_TYPES = ["Lower A", "Upper A", "Lower B", "Upper B"];
+const TYPE_COLORS = { "Lower A": "#f0a040", "Upper A": "#c8f060", "Lower B": "#d060f0", "Upper B": "#60c8f0", Push: "#c8f060", Pull: "#60c8f0", Legs: "#f0a040", Core: "#d060f0" };
 const SYNC_COLORS = { synced: "#c8f060", pending: "#f0a040", error: "#f06060" };
 
 // Newer entry wins, per key (logs keyed by date, catalog by exercise id). `up` = last-updated timestamp (falls back to `ts` for old entries).
@@ -155,7 +208,7 @@ export default function App() {
   const [catalogFilter, setCatalogFilter] = useState("All");
   const [exForm, setExForm] = useState(null); // null | catalog exercise being added/edited
   const [swapTarget, setSwapTarget] = useState(null); // null | { type, exIdx }
-  const [programDay, setProgramDay] = useState("Push");
+  const [programDay, setProgramDay] = useState(SESSION_TYPES[0]);
   const [uploading, setUploading] = useState(null); // null | percent
   const [playingVideo, setPlayingVideo] = useState(null); // null | url
   const [reordering, setReordering] = useState(false);
@@ -263,7 +316,7 @@ export default function App() {
     remote(() => clearRemoteDraft());
   };
 
-  const blankExercise = (workoutType = "Push") => ({ name: "", workoutType, track: "weight", bodyPart: "", sets: "3", reps: "", weight: "", description: "", video: "" });
+  const blankExercise = (workoutType = SESSION_TYPES[0]) => ({ name: "", workoutType, track: "weight", bodyPart: "", sets: "3", reps: "", weight: "", description: "", video: "" });
 
   const saveExercise = () => {
     const id = exForm.id || (crypto.randomUUID ? crypto.randomUUID() : `ex-${Date.now()}`);
@@ -327,7 +380,8 @@ export default function App() {
   });
 
   const updateProgramDay = (type, exercises) => {
-    const days = Object.fromEntries(SESSION_TYPES.map(t => [t, getProgram(t)]));
+    // Keep any customized days for retired types (Push/Pull/...) so old logs still resolve against them
+    const days = { ...(program?.days || {}), ...Object.fromEntries(SESSION_TYPES.map(t => [t, getProgram(t)])) };
     days[type] = exercises;
     const p = { days, up: Date.now() };
     setProgram(p); persistProgram(p);
@@ -410,9 +464,9 @@ export default function App() {
     return m.length ? m[0][1] : null;
   };
 
-  // Least-recently-trained type is up next (never trained sorts first)
-  const lastDate = (type) => Object.keys(logs).filter(k => logs[k].type === type).sort().pop() || "";
-  const nextUp = SESSION_TYPES.reduce((a, b) => (lastDate(b) < lastDate(a) ? b : a));
+  // Rotation: the day after the most recently logged current-program day is up next (Lower A → Upper A → Lower B → Upper B)
+  const lastCurrentLog = Object.keys(logs).filter(k => SESSION_TYPES.includes(logs[k].type)).sort().pop();
+  const nextUp = lastCurrentLog ? SESSION_TYPES[(SESSION_TYPES.indexOf(logs[lastCurrentLog].type) + 1) % SESSION_TYPES.length] : SESSION_TYPES[0];
 
   const week = (() => {
     const today = new Date();
@@ -514,7 +568,7 @@ export default function App() {
                 {SESSION_TYPES.map(type => {
                   const last = getLastLog(type);
                   const isNext = type === nextUp;
-                  const subtitle = { Push: "Chest·Shoulder·Tri", Pull: "Back·Bi·Rear Delt", Legs: "Quads·Hams·Glutes", Core: "Abs·Obliques·Lower Back" }[type];
+                  const subtitle = { "Lower A": "Quads·Hams·Glutes", "Upper A": "Chest·Back·Shoulders", "Lower B": "Quads·Low Back·Calves", "Upper B": "Chest·Tri·Back·Bi" }[type];
                   return (
                     <button key={type} className="session-btn" onClick={() => startSession(type)}
                       style={isNext ? { borderColor: "#c8f060", background: "rgba(200,240,96,0.05)" } : undefined}>
@@ -806,7 +860,7 @@ export default function App() {
             </div>
             <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 13, color: "#555", marginBottom: 10, letterSpacing: "0.08em" }}>PROGRESSION</div>
             <div className="card" style={{ marginBottom: 20 }}>
-              {[["Wk 1–2","Establish weights. RPE 7–8."],["Wk 3–4","Add reps or +2.5–5 lbs."],["Wk 5","Deload — 40% volume, keep intensity."],["Repeat","Each cycle beats the last."]].map(([l,d],i) => (
+              {[["Every set","Stop 1–2 reps short of failure."],["Top of range","All sets hit the top rep → make it harder: 5-sec lowering, pause, vest/pack, or a harder variation."],["Wk 5","Deload — 2 sets, stop 3+ reps short."],["Repeat","Beat last session's reps."]].map(([l,d],i) => (
                 <div key={i} style={{ display: "flex", gap: 12, padding: "8px 0", borderBottom: i < 3 ? "1px solid #1a1a1a" : "none" }}>
                   <div style={{ fontSize: 12, color: "#c8f060", minWidth: 60 }}>{l}</div>
                   <div style={{ fontSize: 12, color: "#666" }}>{d}</div>
@@ -815,7 +869,7 @@ export default function App() {
             </div>
             <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: 13, color: "#555", marginBottom: 10, letterSpacing: "0.08em" }}>FLEX RULES</div>
             <div className="card">
-              {["Don't stack Legs + long run same or consecutive days","Shift lifts around trail/snowboard — reschedule, don't skip","Hard cardio day = maintenance cals, not deficit","If recovery feels off, cut load not the session"].map((rule, i, arr) => (
+              {["Don't stack a Lower day + long run same or consecutive days","Shift lifts around trail/snowboard — reschedule, don't skip","Hard cardio day = maintenance cals, not deficit","If recovery feels off, cut load not the session"].map((rule, i, arr) => (
                 <div key={i} style={{ fontSize: 12, color: "#666", padding: "8px 0 8px 10px", borderBottom: i < arr.length - 1 ? "1px solid #1a1a1a" : "none", borderLeft: "2px solid #2a2a2a" }}>{rule}</div>
               ))}
             </div>
